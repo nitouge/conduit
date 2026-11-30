@@ -1,7 +1,7 @@
 # Conduit 性能基准（Benchmark）
 
 > 对应 BACKLOG §7「性能验证」。目标是给出**可复现的方法**和**第一组真实数据**，用于后续优化前后对比，
-> 而不是宣称绝对性能——本页数字来自一台 15W 低压笔记本，绝对值仅供参考，**同机横向对比才有意义**。
+> 而不是宣称绝对性能——本页数字来自一台笔记本，绝对值仅供参考，**同机横向对比才有意义**。
 
 基准代码在 [`conduit-benchmark`](../conduit-benchmark/)，基于 [JMH](https://openjdk.org/projects/code-tools/jmh/)；
 基准不在 `mvn test` 里执行（避免拖慢日常构建），需要显式打包运行。

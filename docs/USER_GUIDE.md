@@ -479,7 +479,10 @@ conduit:
 - **@RpcService 必须是 Spring Bean**：加 `@Component` 或以 `@Bean` 声明，否则不会被自动暴露。
 - **@RpcReference 字段类型必须是接口**（动态代理要求），否则启动期报错。
 - **序列化与安全**：jdk/json 反序列化网络字节存在反序列化攻击面，**当前定位为可信网络内使用**；对外暴露请加鉴权/TLS。
-- **version/group 暂未参与路由**：多版本/分组隔离尚未生效。
+- **version/group/tag 参与路由**：提供侧 `@RpcService(version/group/tag/zone)` 随实例注册，
+  消费侧 `@RpcReference(version/group/tag)` 或 `RpcContext` 的 `conduit.*` attachment 指定；
+  过滤在 `discover` 之后、负载均衡之前（见 [CLUSTER.md](CLUSTER.md) §2）。
+  **限制**：serviceName 仍是纯接口名，同一进程内同接口只能有一个实现（多版本请分端口/分进程）。
 
 ---
 

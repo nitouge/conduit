@@ -204,28 +204,28 @@ conduit.registry.type: local
 
 ## 📚 设计文档
 
+按 **整体 → 自下而上 → 使用与工程 → 计划** 排列：先用架构/分层/流程建立地图，
+再按实现的层次逐层深入（传输 → 序列化 → SPI → 注册 → 集群 → Spring → 观测），
+最后是使用手册、设计问答与工程实践。
+
 | 文档 | 内容 |
 | --- | --- |
-| [USER_GUIDE.md](docs/USER_GUIDE.md) | **使用手册**：引入坐标、三种用法、配置项、序列化/容错/异步 |
-| [TRANSPORT.md](docs/TRANSPORT.md) | **传输层与协议**：帧格式、版本协商、压缩、心跳、取消与deadline、连接池、断线重连、TLS、不变量 |
-| [CLUSTER.md](docs/CLUSTER.md) | **路由与容错**：version/group/tag 路由、同机房优先、负载均衡、重试与熔断 |
-| [REGISTRY.md](docs/REGISTRY.md) | **注册中心**：抽象/缓存兜底、Nacos/Local/ZooKeeper/Etcd 适配与使用 |
-| [OBSERVABILITY.md](docs/OBSERVABILITY.md) | **可观测性**：traceId、指标、结构化日志与开关 |
-| [BENCHMARK.md](docs/BENCHMARK.md) | **性能基准**：JMH 方法说明、实测吞吐/延迟分布、瓶颈分析与优化方向 |
+| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | **整体架构**：模块划分与职责、依赖方向、核心数据模型、线程模型 |
+| [LAYERS.md](docs/LAYERS.md) | **三层模型导读**：Transport → Invocation → Governance，知识点 ↔ 代码位置 ↔ 覆盖状态 |
+| [FLOW.md](docs/FLOW.md) | **流程总览**：端到端时序、决策层（发现→路由→容错→熔断）、同步/异步、协议帧、pipeline、请求生命周期与取消、Filter 链、Spring 启停 |
+| [TRANSPORT.md](docs/TRANSPORT.md) | **传输与协议**：18 字节帧与字节偏移、版本协商、压缩、心跳、连接池 + 写背压、断线重连、TLS、取消与 deadline |
+| [SERIALIZATION.md](docs/SERIALIZATION.md) | **序列化**：`Serializer` SPI、codec id 映射、四种实现的取舍与安全边界 |
+| [SPI.md](docs/SPI.md) | **扩展机制**：`@SPI` + `ExtensionLoader`（命名扩展、`@Adaptive` 自适应、生命周期） |
+| [REGISTRY.md](docs/REGISTRY.md) | **服务发现**：抽象与缓存兜底、Nacos/ZK/Etcd 适配、接口级 vs 应用级 |
+| [CLUSTER.md](docs/CLUSTER.md) | **路由与容错**：version/group/tag 路由与同机房优先、负载均衡、重试与幂等、熔断 |
+| [SPRING.md](docs/SPRING.md) | **Spring 集成**：自动配置、注解驱动、配置项全表、启动/停机时序 |
+| [OBSERVABILITY.md](docs/OBSERVABILITY.md) | **可观测性**：traceId/spanId 与采样、指标、结构化日志、开关 |
+| [USER_GUIDE.md](docs/USER_GUIDE.md) | **使用手册**：引入坐标、三种用法、配置项、序列化/容错/异步/取消与 deadline |
+| [DESIGN_FAQ.md](docs/DESIGN_FAQ.md) | **设计问答**：为什么这么设计（requestId 在头、Future 不持久化、取消/deadline、背压、路由、SPI 缓存、trace 透传…） |
 | [TESTING.md](docs/TESTING.md) | **测试体系**：单元/testkit/集成测试/基准四层职责与写法约定 |
-| [LAYERS.md](docs/LAYERS.md) | **三层模型导读**：Transport → Invocation → Governance，知识点 ↔ 代码位置 ↔ 覆盖状态与缺口 |
-| [FLOWCHARTS.md](docs/FLOWCHARTS.md) | **全局流程与流转图**：端到端时序、决策层、协议帧、SPI、注册发现、熔断状态机、线程模型、Spring 启停|
-| [ARCHITECTURE.md](temp/ARCHITECTURE.md) | 整体架构、模块分层、调用链路 |
-| [PROTOCOL.md](docs/PROTOCOL.md) | 自定义协议、消息头逐字段、拆包粘包 |
-| [CALL_FLOW.md](docs/CALL_FLOW.md) | 端到端调用链路图：序列化/传输/识别（magic·length·codec·requestId）|
-| [SERIALIZATION.md](docs/SERIALIZATION.md) | 序列化接口与四种实现 |
-| [REGISTRY.md](docs/REGISTRY.md) | 注册中心抽象、Nacos 与 Local 实现 |
-| [SPI.md](docs/SPI.md) | `@SPI` + `ExtensionLoader` 机制 |
-| [RPC.md](docs/RPC.md) | 服务端/客户端调用链路与异步 |
-| [CLUSTER.md](docs/CLUSTER.md) | 负载均衡、容错、熔断 |
-| [SPRING.md](docs/SPRING.md) | Spring 整合与注解驱动 |
-| [ROADMAP.md](temp/ROADMAP.md) | 开发路线 M1~M5|
-| [BACKLOG.md](temp/BACKLOG.md) | 后续增强（更多注册中心、熔断增强、限流/隔离、TLS、泛化调用、可观测性、Javassist 代理、配置中心）|
+| [BENCHMARK.md](docs/BENCHMARK.md) | **性能基准**：JMH 方法说明、实测吞吐/延迟分布、瓶颈分析与优化方向 |
+| [ROADMAP.md](ROADMAP.md) | **开发路线**：M1~M5 里程碑与当前状态 |
+| [BACKLOG.md](BACKLOG.md) | **待办**：已完成能力清单 + 未来增强（泛化调用、Javassist 代理、配置中心、应用级发现、SkiffRegistry） |
 
 ---
 

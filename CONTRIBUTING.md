@@ -1,16 +1,16 @@
 # 贡献指南
 
-感谢你对 Conduit 感兴趣。这是一个 Java RPC 框架，欢迎 Issue、讨论和 Pull Request —— 不管是修 bug、补文档，还是实现 [docs/BACKLOG.md](temp/BACKLOG.md) 里的某一项增强。
+感谢你对 Conduit 感兴趣。这是一个 Java RPC 框架，欢迎 Issue、讨论和 Pull Request —— 不管是修 bug、补文档，还是实现 [BACKLOG.md](BACKLOG.md) 里的某一项增强。
 
 ## 开始之前
 
 - **构建需要 JDK 17**（Spring Boot 3.x 要求），`JAVA_HOME` 指向 JDK 17 后执行 `mvn -B clean test`。
-- 熟悉一下项目的核心设计原则：**可替换**（面向接口 + SPI，业务代码不 `new` 具体实现），以及**下层绝不依赖上层**的模块分层。展开说明见 [docs/ARCHITECTURE.md](temp/ARCHITECTURE.md)。
+- 熟悉一下项目的核心设计原则：**可替换**（面向接口 + SPI，业务代码不 `new` 具体实现），以及**下层绝不依赖上层**的模块分层。展开说明见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
 ## 报告问题 / 提出建议
 
 - Bug：请在 Issue 里给出复现步骤、期望行为与实际行为、`mvn -version` 和操作系统信息。
-- 新功能 / 增强：先看看 [docs/BACKLOG.md](temp/BACKLOG.md) 是否已经规划过；没有的话，开一个 Issue 简单描述目标和涉及模块，方便讨论方案后再动手，避免白写。
+- 新功能 / 增强：先看看 [BACKLOG.md](BACKLOG.md) 是否已经规划过；没有的话，开一个 Issue 简单描述目标和涉及模块，方便讨论方案后再动手，避免白写。
 
 ## 开发流程
 
@@ -29,7 +29,7 @@
 
 - PR 目标分支为 **`main`**。
 - PR 标题也遵循 Conventional Commits 风格，描述里说明**改了什么、为什么改**，如果关联 Issue 请用 `Closes #xxx`。
-- 保持 PR 聚焦单一变更；大的功能建议先按 [docs/BACKLOG.md](temp/BACKLOG.md) 里的拆解粒度分块提交。
+- 保持 PR 聚焦单一变更；大的功能建议先按 [BACKLOG.md](BACKLOG.md) 里的拆解粒度分块提交。
 - CI（如果已配置）与人工 review 通过后才会合并；仓库已开启分支保护，`main` 不接受直接 push，所有变更都必须经过 PR。
 - 合并策略统一为仓库设置里锁定的方式，不需要贡献者自己纠结 merge/rebase/squash。
 

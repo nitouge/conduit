@@ -93,6 +93,26 @@
 
 ---
 
+## 10. 未来增强（尚未实现）
+
+> 本节的条目来自历次规划稿的合并整理；已完成项已并入上面 §1–§9，不在此重复。
+> 工作量：`S` 小 / `M` 中 / `L` 大。
+
+### 10.1 功能增强
+
+- [ ] 泛化调用（`GenericService`）`M` — 消费方不依赖接口 jar，按「接口名 + 方法名 + 参数类型」调用；参数/返回值走 Map/POJO 的通用表示。落地时与 attachments、序列化白名单一起考虑
+- [ ] Javassist 代理（`ProxyFactory` SPI）`M` — 现有 `RpcClientProxy` 只支持 JDK 动态代理（必须有接口）；引入 `ProxyFactory` 扩展点后可代理无接口的类，也便于后续做方法级缓存
+- [ ] 配置中心 / 动态配置下发 `L` — 目前所有 `conduit.*` 配置在启动时读取（`ConduitConfig` 每次读源，但 filter/桶等快照在首次装载时就固化），改配置需重启；接 Nacos/Apollo 后支持热更新与灰度开关
+- [ ] 应用级服务发现 / 实例元数据 `S`（元数据）/ `L`（应用级） — 当前是接口级（`serviceName` = 接口全名，一次 discover 一个接口）；应用级发现按「应用名 + 实例元数据」聚合，能让 `conduit.application.name` 真正参与发现
+- [ ] SkiffRegistry `L` — 用自研 Raft KV（Skiff）做注册中心，验证「注册中心 SPI 可替换」的极限场景；依赖 Skiff 侧先补齐 lease/前缀 watch 原语
+
+### 10.2 已评估但暂不采用的方案
+
+- **协议 v2：16 字节头（`magic2 + version1 + flags1 + requestId8 + length4`）** — 省 2 字节，但需要位运算拆解、子字段取值范围受限、可读性下降；当前 18 字节布局保持不动，取舍见 [docs/TRANSPORT.md](docs/TRANSPORT.md) §2
+- **把「发起一次调用」收敛成显式 `Invoker` 抽象** — 现在 `FilterChain` 的链尾终端就承担了这个角色（消费侧 = 集群容错 + 负载均衡，提供侧 = 反射调用），再加一层抽象会增加分层，与本项目「拒绝多层分层」的取舍冲突
+
+---
+
 ## 建议落地顺序
 
 1. 基础通信层: 优先完善 Transport 与 Protocol，确保底层通信稳定可靠。**（已完成，设计见 [docs/TRANSPORT.md](docs/TRANSPORT.md)）**

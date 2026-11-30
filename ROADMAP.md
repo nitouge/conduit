@@ -24,7 +24,7 @@ Conduit 是一个轻量级、可扩展的 Java RPC 框架。
 
 ## v0.2.x - 生产级能力
 
-状态：进行中
+状态：已完成（性能项仍有 3 项未做，见下）
 
 ### 可靠性
 
@@ -33,6 +33,8 @@ Conduit 是一个轻量级、可扩展的 Java RPC 框架。
 - [x] 熔断器
 - [x] FailOver 集群策略
 - [x] 优雅停机
+- [x] 请求取消（CANCEL 控制帧）与 deadline 传递
+- [x] 客户端写背压（在途上限 + channel 可写性）
 
 ### 传输底座（基础通信层，已锁定）
 
@@ -56,13 +58,17 @@ Conduit 是一个轻量级、可扩展的 Java RPC 框架。
 - [x] traceId 链路追踪（轻量，无 SDK 依赖）
 - [x] 核心指标采集（内存，可读取/重置）
 - [x] 结构化日志输出
+- [x] 路由规则：version / group / tag 硬过滤 + 同机房（zone）软优先
+- [x] QPS 限流（令牌桶）与并发隔离
+- [x] 重试幂等（幂等键 + 服务端去重）
+- [x] 追踪 span 化与采样（spanId / parentSpanId / sample-rate）
 
 ### 性能
 
 - [x] 连接池优化
+- [x] 序列化基准测试（见 [docs/BENCHMARK.md](docs/BENCHMARK.md)）
 - [ ] 批量请求支持
 - [ ] 零拷贝优化
-- [ ] 序列化基准测试
 
 ---
 
@@ -70,10 +76,10 @@ Conduit 是一个轻量级、可扩展的 Java RPC 框架。
 
 规划中
 
-- [ ] Spring Boot 3 Starter
+- [x] Spring Boot 3 Starter（`conduit-spring-boot-starter`，依赖即装配）
+- [x] 指标监控（进程内 `MetricsFilter`，可 `snapshot()` 读取）
+- [ ] OpenTelemetry 链路追踪（当前为自研 span 模型，可另行对接 OTel SDK）
 - [ ] Kubernetes 服务发现
-- [ ] OpenTelemetry 链路追踪
-- [ ] 指标监控
 - [ ] 管理控制台
 
 ---

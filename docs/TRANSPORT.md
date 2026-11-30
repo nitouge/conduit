@@ -21,6 +21,11 @@ bug 修复，新增能力尽量以"可选项 + 默认关闭"的方式加入，�
 | `ClientHeartbeatHandler` / `ServerHeartbeatHandler` | PING/PONG 保活与读空闲探活 |
 | `Tls` | 从 PEM/KeyManagerFactory 构建 `SslContext`，交给客户端/服务端启用链路加密 |
 
+**为什么自定义二进制协议**：RPC 的地基需要三件事——**帧边界可判定**（定长头 + length 字段，
+不靠"试着解析"）、**语义自描述**（type/codec/compress 都在头上，两端不需要额外约定）、
+**可演进**（version 协商 + `type` 扩展位）。文本协议（JSON over HTTP）每帧都要解析正文才知道
+怎么处理，且换压缩算法/序列化方式要另立协议；二进制定长头把这些都变成"读几个字节就能分流"。
+
 ---
 
 ## 2. 帧格式（18 字节定长头 + 变长 body）
@@ -54,11 +59,47 @@ bug 修复，新增能力尽量以"可选项 + 默认关闭"的方式加入，�
 
 > **为什么是 18 字节而不是 16 字节？**
 > 18 字节头是项目自 M1 起的既有布局，本次传输层加固**没有改变头长度**：版本协商等新能力
-> 只复用了原有的 `version`/`codec`/`compress` 字段，并新增 `type` 取值（`4/5/6`）与 1 字节
+> 只复用了原有的 `version`/`codec`/`compress` 字段，并新增 `type` 取值（`4/5/6/7`）与 1 字节
 > 控制帧 body，头字段顺序与偏移表完全不变。
 > 设计阶段评估过把 `type/codec/compress` 合并为一个 `flags` 字节的 16 字节方案
-> （`magic2 + version1 + flags1 + requestId8 + length4`，见 `temp/PROTOCOL.md`），
-> 但需要位运算拆解、各子字段取值范围受限、可读性下降，仅换来 2 字节收益，故未采用。
+> （`magic2 + version1 + flags1 + requestId8 + length4`），但需要位运算拆解、各子字段取值范围受限、
+> 可读性下降，仅换来 2 字节收益，**未采用**。
+
+### 2.1 字节偏移与逐字段语义
+
+| 偏移 | 长度 | 字段 | 取值与校验（不合法即协议违规） |
+| --- | --- | --- | --- |
+| 0 | 2 | `magic` | 固定 `0xCAFE`；不符 → 记 warn、关连接、抛 `RpcException` |
+| 2 | 1 | `version` | 握手帧里是「提议版本」，ACK 里是「协商结果」；业务帧必须落在支持区间 |
+| 3 | 1 | `type` | `1`–`7`，见上表；未知类型 → 断链 |
+| 4 | 1 | `codec` | `1`–`4`；未知 codec 无法确定 body 如何解码 → 断链 |
+| 5 | 1 | `compress` | `0`–`1`；未知算法 → 断链 |
+| 6 | 8 | `requestId` | 请求-响应关联的**唯一依据**；控制帧为 0，取消帧为被取消请求的 id |
+| 14 | 4 | `length` | body 字节数（压缩后的最终值）；< 0 或 > `MAX_FRAME_LENGTH`(16MB) → 断链 |
+
+### 2.2 拆包 / 粘包：LengthFieldBasedFrameDecoder
+
+TCP 只保证字节顺序，一次 `read` 可能拿到半帧，也可能拿到粘在一起的多帧。切帧靠头里的 `length`：
+
+| 参数 | 取值 | 说明 |
+| --- | --- | --- |
+| `maxFrameLength` | `16 * 1024 * 1024` | 单帧上限，防御恶意/异常超大帧 |
+| `lengthFieldOffset` | `14` | `length` 字段起点（magic2+version1+type1+codec1+compress1+requestId8 = 14） |
+| `lengthFieldLength` | `4` | `length` 是 `int` |
+| `lengthAdjustment` | `0` | `length` 的语义就是「其后剩余字节数」，无需补偿 |
+| `initialBytesToStrip` | `0` | **不剥头**：`RpcDecoder` 还要读头里的 `codec`/`type`/`requestId` |
+
+```java
+new LengthFieldBasedFrameDecoder(
+        ProtocolConstants.MAX_FRAME_LENGTH,    // 16MB
+        ProtocolConstants.LENGTH_FIELD_OFFSET, // 14
+        ProtocolConstants.LENGTH_FIELD_LENGTH, // 4
+        0,                                     // lengthAdjustment：length 就是纯 body 长度
+        0);                                    // initialBytesToStrip：保留完整 18 字节头
+```
+
+切帧器只保证「下游每次拿到一个完整帧」，不解析含义；语义解析（校验版本/codec/type、解压、反序列化）
+全部交给紧随其后的 `RpcDecoder`（见 §2 上方分支图与 [FLOW.md](FLOW.md) §5）。
 
 ---
 

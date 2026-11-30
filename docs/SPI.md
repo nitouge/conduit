@@ -148,18 +148,7 @@ public class MyRegistry implements RegistryFactory, Lifecycle {
 
 ---
 
-## 7. 明确不做（可选后续）
-
-为控制规模、保持可读，以下能力**暂不实现**（取舍）：
-
-- **`@Adaptive` 代码生成**：已实现轻量版自适应代理（反射 + 动态代理），不做运行时字节码生成；
-- **`@Activate` 自动激活**：不做条件自动激活；Filter 链通过 SPI 配置 + `order()` 显式排序，
-  每个 Filter 还可用 `conduit.filter.<name>.enabled` 单独开关；
-- **扩展点 IoC / Wrapper 自动包装**：扩展实现无参构造、自给自足，需要协作时由上层显式组合。
-
----
-
-## 8. 约束与常见坑
+## 7. 约束与常见坑
 
 1. 扩展实现必须有无参构造；单例被全局复用，需自行保证线程安全。
 2. 扩展点接口必须标注 `@SPI`，否则 `getExtensionLoader` 直接拒绝。
