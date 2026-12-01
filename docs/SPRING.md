@@ -204,6 +204,10 @@ conduit:
   | `conduit.trace.sample-rate` | `1.0` | 采样率（按 traceId 确定性哈希） |
   | `conduit.router.zone` | 空 | 调用方机房，同机房优先 |
 
+- `conduit.cluster.failback.*`（`max-retry` / `retry-delay-ms` / `max-delay-ms` / `max-pending`）
+  也走 `ConduitConfig`，在 `application.yml` 里写就生效；它**只影响 `cluster=failback`**，
+  与 `conduit.cluster.retries` 互不替代（区别见 CLUSTER.md §3）。
+
 ---
 
 ## 6. 启动与停机时序

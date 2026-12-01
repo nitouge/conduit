@@ -250,7 +250,52 @@ public class RpcInvocationHandler implements InvocationHandler {
         if (response.hasException()) {
             throw response.getException();
         }
-        return response.getData();
+        Object data = response.getData();
+        if (data == null) {
+            // failsafe/failback 失败时会正常返回"空响应"（data=null）。若方法返回基本类型，
+            // 直接返回 null 会在调用方拆箱处抛 NPE——那是把框架的容错语义变成了业务崩溃。
+            return primitiveDefault(method.getReturnType(), method);
+        }
+        return data;
+    }
+
+    /**
+     * 基本类型的默认值：仅当方法返回<b>真实基本类型</b>且响应 data 为 null 时使用。
+     *
+     * <p>引用类型仍返回 null（保持"没有结果"可被感知），只有无法表达 null 的基本类型才兜底，
+     * 否则调用方在 `int x = proxy.count()` 处必然 NPE。</p>
+     */
+    private Object primitiveDefault(Class<?> returnType, Method method) {
+        if (returnType == null || !returnType.isPrimitive() || returnType == void.class) {
+            return null;
+        }
+        log.debug("[RpcInvocationHandler] {}#{} 返回空结果，为基本类型 {} 补默认值",
+                interfaceClass.getName(), method.getName(), returnType.getName());
+        if (returnType == boolean.class) {
+            return Boolean.FALSE;
+        }
+        if (returnType == char.class) {
+            return Character.valueOf('\0');
+        }
+        if (returnType == byte.class) {
+            return Byte.valueOf((byte) 0);
+        }
+        if (returnType == short.class) {
+            return Short.valueOf((short) 0);
+        }
+        if (returnType == int.class) {
+            return Integer.valueOf(0);
+        }
+        if (returnType == long.class) {
+            return Long.valueOf(0L);
+        }
+        if (returnType == float.class) {
+            return Float.valueOf(0f);
+        }
+        if (returnType == double.class) {
+            return Double.valueOf(0d);
+        }
+        return null;
     }
 
     /** 超时原因尽量说清「是本地超时还是deadline预算耗尽」——两者的处理方式完全不同 */

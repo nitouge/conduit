@@ -1,6 +1,7 @@
 package io.github.nitouge.conduit.testkit;
 
 import io.github.nitouge.conduit.cluster.breaker.CircuitBreakerRegistry;
+import io.github.nitouge.conduit.cluster.support.FailbackCluster;
 import io.github.nitouge.conduit.common.config.ConduitConfig;
 import io.github.nitouge.conduit.common.filter.FilterLoader;
 import io.github.nitouge.conduit.common.filter.builtin.MetricsFilter;
@@ -30,6 +31,8 @@ public final class TestReset {
         MetricsFilter.reset();
         // 服务端在途调用表是静态的：上个用例没跑完的请求必须清掉，否则 activeCount 断言会串味
         ServerCallRegistry.reset();
+        // Failback 的后台重试计数也是静态的（在途/丢弃/恢复），跨用例断言会串味
+        FailbackCluster.resetStats();
     }
 
     /**

@@ -364,8 +364,8 @@ conduit:
 - **集群容错**（`cluster`）：
   - `failover`（默认）：失败自动重试其它节点，最多 `retries+1` 次（retries 可配，默认2）；避开已试节点，熔断节点零成本跳过。**仅适合幂等方法**。
   - `failfast`：失败立即抛，不重试。**写操作建议用它**。
-  - `failsafe`：失败忽略、返回空（注意基本类型返回值见 BACKLOG H6）。
-  - `failback`：失败先返回空 + 后台重试。
+  - `failsafe`：失败忽略、返回空。基本类型返回值给默认值（`0`/`false`），引用类型为 `null`。
+  - `failback`：失败先返回空 + 后台有界退避重试（默认 2s/4s/8s，在途上限 10000，见 CLUSTER.md §3）。
 - **重试配置**：全局 `conduit.cluster.retries` / `retry-backoff-ms`，或字段级
   `@RpcReference(retries=..., retryBackoffMs=...)`（`-1` 表示沿用全局）。
 - **单次覆盖**：调用前设置 `RpcContext.getContext().setAttachment("cluster", "failfast")`

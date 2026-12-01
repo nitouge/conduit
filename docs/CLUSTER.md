@@ -83,8 +83,8 @@ greetService.hello("x");
 | --- | --- | --- | --- |
 | `failover`（默认） | 换其它节点重试，直到成功或预算用尽 | 成功值 / 抛最后一次异常 | 幂等读 |
 | `failfast` | 立即抛异常，不重试 | 抛出 | **非幂等写**（下单、扣款） |
-| `failsafe` | 吞掉异常并记日志 | `null` | 埋点/审计等可丢调用 |
-| `failback` | 立即返回，失败任务丢后台定时重试 | `null`（首次立即返回） | 最终一致的通知类操作 |
+| `failsafe` | 吞掉异常并记日志 | `null`（基本类型给默认值） | 埋点/审计等可丢调用 |
+| `failback` | 立即返回，失败任务丢后台有界退避重试 | `null`（基本类型给默认值） | 最终一致的通知类操作 |
 
 `failover` 的细节：
 
@@ -93,6 +93,19 @@ greetService.hello("x");
 - 熔断打开的节点**零成本跳过**：既不消耗重试预算，也不退避；
 - 真实失败后按 `retry-backoff-ms` **异步退避**再试，不阻塞调用线程；
 - 每次尝试仍受单次调用 `timeout` 约束。
+
+`failback` 的细节：
+
+- 前台**立即返回**：失败时给调用方一个空 `RpcResponse`（`data=null`），真正的重试与前台 future 脱钩；
+- **返回值兜底**：代理层按 `method.getReturnType()` 处理——基本类型（`int`/`boolean`/`long`…）
+  得到 `0`/`false`/`'\0'`，引用类型才是 `null`。`failsafe` 同理（历史缺陷：基本类型直接拆箱 NPE）；
+- 后台**指数退避**：第 n 次重试延迟 `retry-delay-ms × 2^(n-1)`，默认 2s / 4s / 8s（总窗口约 14s），
+  `max-delay-ms` 封顶；重试 `max-retry` 次仍失败就放弃并记 WARN；
+- 在途重试链**有上限**：`max-pending`（默认 10000），超出的请求直接丢弃并计数——
+  故障风暴下宁可丢也不把调度队列堆爆内存；
+- 重试跑在独立的单线程调度器上（线程名 `conduit-failback`），**不占调用方的超时预算**；
+- `conduit.cluster.retries` / `retry-backoff-ms` 对 `failback` **无效**，它只认自己的 `failback.*`；
+- 队列是**进程内内存**：重启即丢，多实例之间不协调。
 
 ---
 
@@ -106,6 +119,9 @@ greetService.hello("x");
 2. **只对幂等操作开重试**：`failover` 会重放请求。框架提供了幂等键 + 服务端去重（见下），但
    **去重表是进程内的**——重放落到另一个节点时挡不住。对「不能重复执行」的写操作，仍建议
    `failfast`，或在业务侧用唯一键（订单号）做真正的幂等。
+3. **`failback` 不适用上面的总账**：它的重试在后台，调用方只等到第一次失败就返回了，
+   所以上游超时约束不到它。代价是失败对调用方**不可见**——只能从「返回 `null`/默认值」
+   和后台计数（`pendingRetries` / `droppedRetries` / `recoveredRetries`）上判断。
 
 ### 幂等：让重放可重放
 
@@ -154,6 +170,11 @@ conduit:
     breaker:
       failure-threshold: 5   # 连续失败多少次打开
       open-duration-ms: 5000 # 打开多久后转半开探测
+    failback:                # 只影响 cluster=failback
+      max-retry: 3           # 后台重试次数上限
+      retry-delay-ms: 2000   # 首次重试延迟，之后按 2 倍退避
+      max-delay-ms: 30000    # 退避上限
+      max-pending: 10000     # 同时在途的重试链上限，超出丢弃并计数
 ```
 
 ### 编程式
@@ -246,7 +267,9 @@ CircuitBreakerRegistry.options();                                // 当前默认
 | 四种容错语义、重试预算与退避 | `ClusterTest`、`ClusterRetryConfigTest` |
 | 熔断三态与"半开只放一个探测" | `CircuitBreakerTest`、`CircuitBreakerRegistryTest` |
 | 多节点真实网络下的分流/下线/容错/熔断 | `conduit-it`：`MultiNodeClusterIntegrationTest` |
+| Failback 在途上限、指数退避、返回值兜底 | `FailbackClusterTest`、`PrimitiveReturnTypeTest` |
 | 熔断状态观测 | `CircuitBreakerRegistry.state(node)`；`MetricsFilter` 记录调用成功率 |
+| Failback 运行期观测 | `FailbackCluster#pendingRetries/droppedRetries/recoveredRetries`（`droppedRetries > 0` 即后台已在丢弃） |
 
 设计取舍：节点级熔断而不是接口级——一个坏节点不该拖垮该接口的全部流量；重试与熔断都在 `AbstractCluster`
 一处收口，四种策略只改"失败后的动作"，不重复实现选点与熔断闸门。
