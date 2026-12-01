@@ -29,8 +29,8 @@ import java.util.concurrent.RejectedExecutionException;
  * 到这里的是业务请求或取消帧。</p>
  *
  * <p><b>取消与deadline：</b>每个请求派发前登记到 {@link ServerCallRegistry}；客户端发来
- * CANCEL 帧、或请求携带的 deadline 到点，都会中断正在执行业务方法的线程。对端主动取消时不再
- * 回写响应（它已经不收结果了）；本地 deadline 中止时回一帧错误说明原因。deadline 已过期的请求
+ * CANCEL帧、或请求携带的deadline到点，都会中断正在执行业务方法的线程。对端主动取消时不再
+ * 回写响应（它已经不收结果了）；本地 deadline 中止时回一帧错误说明原因。deadline已过期的请求
  * 连业务线程都不占，直接回错误。</p>
  */
 public class NettyServerHandler extends SimpleChannelInboundHandler<RpcMessage> {
@@ -47,6 +47,12 @@ public class NettyServerHandler extends SimpleChannelInboundHandler<RpcMessage> 
 
     @Override
     protected void channelRead0(ChannelHandlerContext ctx, RpcMessage msg) {
+        // 本端读不懂这一帧的body（未知codec/损坏报文）：解码器已整帧跳过，这里只把这一次请求
+        // 明确失败掉（回错误响应），连接与其它在途请求继续可用。
+        if (msg.hasDecodeError()) {
+            handleUndecodableFrame(ctx, msg);
+            return;
+        }
         // 取消帧：不派发业务，直接在在途表里找到目标请求并中断它
         if (msg.isCancel()) {
             handleCancel(ctx, msg);
@@ -80,7 +86,7 @@ public class NettyServerHandler extends SimpleChannelInboundHandler<RpcMessage> 
                 requestId, request.getInterfaceName(), request.getMethodName(), version, codec, compress,
                 deadline > 0 ? remaining + "ms后" : "无", ctx.channel().remoteAddress());
 
-        // 先登记再派发：CANCEL 帧与 deadline 都要能在这个（连接, requestId）上找到在途调用
+        // 先登记再派发：CANCEL帧与deadline都要能在这个（连接, requestId）上找到在途调用
         final ServerCallRegistry.Call call = ServerCallRegistry.register(ctx.channel(), requestId);
         if (deadline > 0) {
             ServerCallRegistry.scheduleDeadline(call, deadline);
@@ -147,7 +153,7 @@ public class NettyServerHandler extends SimpleChannelInboundHandler<RpcMessage> 
      * 被取消的请求要不要回一帧：取决于「谁取消的」。
      *
      * <ul>
-     *   <li><b>对端发的 CANCEL</b>：它明确表示不再需要结果，回写只是浪费带宽；</li>
+     *   <li><b>对端发的CANCEL</b>：它明确表示不再需要结果，回写只是浪费带宽；</li>
      *   <li><b>本地 deadline</b>：对端可能还在等，回一帧「我中止了、原因是deadline」比让它
      *       各自等到超时更有价值——错误原因能直接体现在调用方日志里。</li>
      * </ul>
@@ -166,7 +172,29 @@ public class NettyServerHandler extends SimpleChannelInboundHandler<RpcMessage> 
     }
 
     /**
-     * 处理 CANCEL 控制帧：尽力取消在途调用，<b>不回任何响应</b>——取消是单向通知，
+     * 请求帧body解码失败：回一帧错误响应让客户端<b>快速失败</b>（不必干等到超时），连接保持。
+     *
+     * <p>关键点：错误响应要用<b>握手协商出的codec</b> 编码——请求自带的codec本端根本不认识，
+     * 拿它编码只会再失败一次。没有握手结果（对端跳过握手）时退回默认的JDK codec。</p>
+     */
+    private void handleUndecodableFrame(ChannelHandlerContext ctx, RpcMessage msg) {
+        if (msg.getType() != ProtocolConstants.TYPE_REQUEST) {
+            log.debug("[NettyServerHandler] 跳过无法解码的非请求帧(type={}, requestId={})",
+                    ProtocolConstants.typeName(msg.getType()), msg.getRequestId());
+            return;
+        }
+        Negotiated negotiated = Handshake.negotiated(ctx.channel());
+        byte version = (negotiated != null) ? negotiated.getVersion() : msg.getVersion();
+        byte codec = (negotiated != null) ? negotiated.getCodec() : ProtocolConstants.CODEC_JDK;
+        Throwable cause = msg.getDecodeError();
+        log.warn("[NettyServerHandler] 请求无法解码requestId={}，回错误响应(codec={})并保留连接: {}",
+                msg.getRequestId(), codec, cause.toString());
+        writeResponse(ctx, msg.getRequestId(), version, codec, ProtocolConstants.COMPRESS_NONE,
+                RpcResponse.error(new RpcException("请求解码失败: " + cause.getMessage(), cause)));
+    }
+
+    /**
+     * 处理CANCEL控制帧：尽力取消在途调用，<b>不回任何响应</b>——取消是单向通知，
      * 如果它也要响应语义，就等于给"不等了"又加了一次等待。
      */
     private void handleCancel(ChannelHandlerContext ctx, RpcMessage msg) {
@@ -200,8 +228,7 @@ public class NettyServerHandler extends SimpleChannelInboundHandler<RpcMessage> 
             fallbackMessage.setCompress(ProtocolConstants.COMPRESS_NONE);
             f.channel().writeAndFlush(fallbackMessage).addListener((ChannelFutureListener) f2 -> {
                 if (!f2.isSuccess()) {
-                    log.warn("兜底错误响应仍发送失败(requestId={})，关闭连接: {}",
-                            requestId, String.valueOf(f2.cause()));
+                    log.warn("兜底错误响应仍发送失败(requestId={})，关闭连接: {}", requestId, String.valueOf(f2.cause()));
                     f2.channel().close();
                 }
             });

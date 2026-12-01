@@ -113,10 +113,10 @@ out.writeBytes(body);
 
 ```java
 // 1. 先读头：codec / compress 决定用哪个序列化器与是否解压
-Serializer serializer = SerializerFactory.getByCodec(codec);  // 未知 codec → 断链
-if (!Compressor.isSupported(compress)) { /* 未知压缩 → 断链 */ }
+Serializer serializer = SerializerFactory.getByCodec(codec);  // 未知 codec → 跳过这一帧（不断链）
+if (!Compressor.isSupported(compress)) { /* 未知压缩 → 跳过这一帧 */ }
 
-// 2. 读 body 并按需解压（解压失败视为可疑/损坏报文，断链）
+// 2. 读 body 并按需解压（解压失败=这一帧的 body 坏了，同样只丢这一帧）
 byte[] body = new byte[length];
 in.readBytes(body);
 if (compress != ProtocolConstants.COMPRESS_NONE) {

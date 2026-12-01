@@ -58,8 +58,10 @@ public class RpcEncoder extends MessageToByteEncoder<RpcMessage> {
                     ProtocolConstants.COMPRESS_NONE, msg.getRequestId(), 1);
             out.writeByte(msg.getStatus());
             log.debug("[RpcEncoder] type=CANCEL, requestId={}, reason={}, channel={}",
-                    msg.getRequestId(), ProtocolConstants.cancelReasonText(msg.getStatus()),
-                    ctx.channel().remoteAddress());
+                    msg.getRequestId(),
+                    ProtocolConstants.cancelReasonText(msg.getStatus()),
+                    ctx.channel().remoteAddress()
+            );
             return;
         }
 
@@ -69,9 +71,13 @@ public class RpcEncoder extends MessageToByteEncoder<RpcMessage> {
                     msg.getCompress(), msg.getRequestId(), 1);
             out.writeByte(msg.getStatus());
             log.debug("[RpcEncoder] type={}, version={}, codec={}, compress={}, status={}, channel={}",
-                    ProtocolConstants.typeName(msg.getType()), msg.getVersion(), msg.getCodec(),
-                    msg.getCompress(), ProtocolConstants.handshakeStatusText(msg.getStatus()),
-                    ctx.channel().remoteAddress());
+                    ProtocolConstants.typeName(msg.getType()),
+                    msg.getVersion(),
+                    msg.getCodec(),
+                    msg.getCompress(),
+                    ProtocolConstants.handshakeStatusText(msg.getStatus()),
+                    ctx.channel().remoteAddress()
+            );
             return;
         }
 
@@ -115,19 +121,25 @@ public class RpcEncoder extends MessageToByteEncoder<RpcMessage> {
         }
 
         // 3.3 写头 + body
-        writeHeader(out, msg.getVersion(), msg.getType(), msg.getCodec(), compress,
-                msg.getRequestId(), body.length);
+        writeHeader(out, msg.getVersion(), msg.getType(), msg.getCodec(), compress, msg.getRequestId(), body.length);
         out.writeBytes(body);
 
         log.debug("[RpcEncoder] type={}, version={}, requestId={}, codec={}, compress={}, serializer={}, rawBytes={}, wireBytes={}, channel={}",
-                ProtocolConstants.typeName(msg.getType()), msg.getVersion(), msg.getRequestId(),
-                msg.getCodec(), compress, serializer.getClass().getSimpleName(),
-                rawLength, body.length, ctx.channel().remoteAddress());
+                ProtocolConstants.typeName(msg.getType()),
+                msg.getVersion(),
+                msg.getRequestId(),
+                msg.getCodec(),
+                compress,
+                serializer.getClass().getSimpleName(),
+                rawLength,
+                body.length,
+                ctx.channel().remoteAddress()
+        );
     }
 
     /** 写18字节定长头（字段顺序必须与偏移表一致） */
-    private static void writeHeader(ByteBuf out, byte version, byte type, byte codec, byte compress,
-                                    long requestId, int length) {
+    private static void writeHeader(ByteBuf out, byte version, byte type, byte codec,
+                                    byte compress, long requestId, int length) {
         out.writeShort(ProtocolConstants.MAGIC);   // magic, 2
         out.writeByte(version);                    // version, 1
         out.writeByte(type);                       // type, 1

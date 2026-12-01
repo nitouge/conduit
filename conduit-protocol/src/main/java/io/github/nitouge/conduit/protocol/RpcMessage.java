@@ -29,6 +29,16 @@ public class RpcMessage {
     /** RpcRequest或RpcResponse；控制帧为null */
     private Object payload;
 
+    /**
+     * 入站解码失败的原因（本端读不懂这一帧的body）。
+     *
+     * <p>设置了这个字段的帧有两个约定：{@link #payload} 为null，且<b>只是这一帧</b>坏了——
+     * 帧边界由头里的length给出，解码器已把它整帧跳过，连接与同连接上的其它在途请求不受影响。
+     * 上层按自己的角色收尾：客户端据此失败对应的那次调用，服务端据此回一帧错误响应。
+     * 出站编码不会用到它（出站帧不设置）。</p>
+     */
+    private Throwable decodeError;
+
     public RpcMessage() {
     }
 
@@ -187,6 +197,19 @@ public class RpcMessage {
         this.payload = payload;
     }
 
+    /** 本帧是否解码失败（见 {@link #decodeError}） */
+    public boolean hasDecodeError() {
+        return decodeError != null;
+    }
+
+    public Throwable getDecodeError() {
+        return decodeError;
+    }
+
+    public void setDecodeError(Throwable decodeError) {
+        this.decodeError = decodeError;
+    }
+
     @Override
     public String toString() {
         return "RpcMessage{" +
@@ -196,6 +219,7 @@ public class RpcMessage {
                 ", compress=" + compress +
                 ", status=" + status +
                 ", requestId=" + requestId +
+                ", decodeError=" + decodeError +
                 ", payload=" + payload +
                 '}';
     }

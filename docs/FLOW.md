@@ -123,7 +123,7 @@ sequenceDiagram
     NSH->>Biz2: 派发业务线程池（不阻塞 I/O 线程）
     Biz2->>Biz2: attachWorker(当前线程)
     Biz2->>PF: RpcRequestHandler.handle：<br/>先 restoreContext(RpcContext+MDC)
-    PF->>Impl: 链尾：取实现 → getMethod → invoke
+    PF->>Impl: 链尾：取实现 → 查方法缓存（首次反射 getMethod）→ invoke
     Impl-->>PF: 返回值 / 业务异常
     PF-->>Biz2: RpcResponse（异常也包成响应）
     Biz2->>NSH: whenComplete → 回写响应（已取消则按原因决定不回/回错误）
@@ -248,8 +248,8 @@ flowchart LR
         D3 -- 心跳 --> D4[空 body 直接产出]
         D3 -- 握手/取消 --> D5[读 1 字节 status, 不序列化]
         D3 -- 请求/响应 --> D6[解压 + 按 codec 反序列化]
-        D6 -- 请求体失败 --> D7[回一帧错误响应, 不断链]
-        D3 -- 非法 --> D8[抛 RpcException + 关连接]
+        D6 -- "body 读不懂(未知codec/损坏)" --> D7["整帧跳过 + 标记解码失败<br/>客户端失败该调用 / 服务端回错误响应"]
+        D3 -- 结构非法 --> D8[抛 RpcException + 关连接]
     end
 ```
 
@@ -265,7 +265,9 @@ flowchart LR
   `SerializerFactory.getByCodec(msg.getCodec())` 取实现，**绝不 `new` 具体序列化类**。
 - 接收端：读出 `codec` → 取同一实现 → 按 `type` 决定反序列化成 `RpcRequest` 还是 `RpcResponse`。
   两端不需要对齐名字，只对齐 id。
-- 未知 codec / 未知压缩算法属于协议违规：解码器断开连接（防止"读不懂还继续解析"）。
+- 未知 codec / 未知压缩算法 / 反序列化失败**只丢这一帧**：帧边界由 `length` 给出，解码器整帧跳过、
+  把失败原因挂在消息上（`hasDecodeError`），连接与同连接上其它在途请求照常。只有魔数/长度/版本/类型
+  这类「帧结构不可信」的违规才断链。
 - 换序列化只改配置（`conduit.protocol.serialization=jdk|json|kryo|protostuff`），
   四种实现的取舍与安全边界见 [SERIALIZATION.md](SERIALIZATION.md)。
 
@@ -413,7 +415,7 @@ stateDiagram-v2
 | 侧 | 链尾终端 |
 | --- | --- |
 | 消费侧 | `discover → route → cluster.invoke → remoteInvoker`（也就是整套容错） |
-| 提供侧 | 取实现 → `getMethod` → 反射调用（provider 返回 `CompletableFuture` 时映射而不阻塞） |
+| 提供侧 | 取实现 → 查方法缓存（首次 `getMethod` + `setAccessible`）→ 反射调用（provider 返回 `CompletableFuture` 时映射而不阻塞） |
 
 内置 Filter（`META-INF/rpc/...filter.Filter` 中注册，按 `order` 从小到大）：
 

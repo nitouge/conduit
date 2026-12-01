@@ -8,7 +8,7 @@ import io.github.nitouge.conduit.protocol.codec.Compressor;
  * <p>编解码器只依赖本配置与 {@code Serializer} 接口，不出现任何具体序列化实现——换序列化只改
  * codec取值与SPI配置，编解码代码一行不动。</p>
  *
- * <p>压缩阈值是性能与流量的折中：小报文（如一个短字符串）gzip 后的体积往往比原文更大，
+ * <p>压缩阈值是性能与流量的折中：小报文（如一个短字符串）gzip后的体积往往比原文更大，
  * 且多一次CPU开销，因此默认只对 {@value #DEFAULT_COMPRESS_THRESHOLD} 字节及以上的body压缩。
  * 阈值为0表示只要配置了压缩就无条件压缩，便于压测对比。</p>
  */

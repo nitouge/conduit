@@ -285,10 +285,55 @@ class RpcCodecTest {
     }
 
     @Test
-    void unknownCodecClosesConnection() {
+    void unknownCodecSkipsOnlyThatFrame() {
         ByteBuf bytes = frame(ProtocolConstants.VERSION, ProtocolConstants.TYPE_REQUEST, (byte) 99,
                 ProtocolConstants.COMPRESS_NONE, 1L, new byte[]{1});
-        assertProtocolViolation(decoderChannel(), bytes);
+        EmbeddedChannel channel = decoderChannel();
+
+        assertTrue(channel.writeInbound(bytes));
+
+        RpcMessage skipped = channel.readInbound();
+        assertNotNull(skipped, "无法解码的帧也要产出，只是带上失败原因");
+        assertTrue(skipped.hasDecodeError(), "读不懂body的帧应标记解码失败，而不是断链");
+        assertEquals(1L, skipped.getRequestId(), "requestId要保留，上层才能只失败这一次调用");
+        assertNull(skipped.getPayload());
+        assertTrue(channel.isOpen(), "未知codec只影响这一帧，连接必须保留");
+    }
+
+    @Test
+    void unknownCodecDoesNotAffectFollowingFramesOnSameConnection() {
+        EmbeddedChannel channel = decoderChannel();
+        ByteBuf unknown = frame(ProtocolConstants.VERSION, ProtocolConstants.TYPE_REQUEST, (byte) 99,
+                ProtocolConstants.COMPRESS_NONE, 1L, new byte[]{1});
+        ByteBuf good = encode(RpcMessage.request(2L, ProtocolConstants.CODEC_JDK, sampleRequest()));
+
+        // 坏帧 + 好帧一起喂：坏帧整帧跳过，好帧照常解出——这就是"帧隔离"
+        assertTrue(channel.writeInbound(Unpooled.wrappedBuffer(unknown, good)));
+
+        RpcMessage first = channel.readInbound();
+        assertNotNull(first);
+        assertTrue(first.hasDecodeError());
+
+        RpcMessage second = channel.readInbound();
+        assertNotNull(second, "坏帧之后的正常帧必须照常解出");
+        assertFalse(second.hasDecodeError());
+        assertEquals(2L, second.getRequestId());
+        assertInstanceOf(RpcRequest.class, second.getPayload());
+    }
+
+    @Test
+    void unknownCompressSkipsOnlyThatFrame() {
+        ByteBuf bytes = frame(ProtocolConstants.VERSION, ProtocolConstants.TYPE_REQUEST,
+                ProtocolConstants.CODEC_JDK, (byte) 99, 7L, new byte[]{1});
+        EmbeddedChannel channel = decoderChannel();
+
+        assertTrue(channel.writeInbound(bytes));
+
+        RpcMessage skipped = channel.readInbound();
+        assertNotNull(skipped);
+        assertTrue(skipped.hasDecodeError());
+        assertEquals(7L, skipped.getRequestId());
+        assertTrue(channel.isOpen());
     }
 
     @Test
@@ -314,21 +359,20 @@ class RpcCodecTest {
     }
 
     @Test
-    void requestDecodeFailureReturnsErrorResponseInsteadOfClosing() {
-        // JDK序列化的body用垃圾字节填充 -> 反序列化失败，解码器应回一帧错误响应而不是直接断链
+    void requestDecodeFailureIsIsolatedToThatFrame() {
+        // JDK序列化的body用垃圾字节填充 -> 反序列化失败。解码器不再自己写响应、也不断链，
+        // 而是把失败原因带回上层（服务端据此回错误响应，客户端据此失败该请求）
         ByteBuf bytes = frame(ProtocolConstants.VERSION, ProtocolConstants.TYPE_REQUEST,
                 ProtocolConstants.CODEC_JDK, ProtocolConstants.COMPRESS_NONE, 55L, new byte[]{0, 1, 2, 3});
         EmbeddedChannel channel = decoderChannel();
 
-        channel.writeInbound(bytes);
-        assertNull(channel.readInbound(), "解码失败不应产出一帧正常消息");
+        assertTrue(channel.writeInbound(bytes));
 
-        RpcMessage errorResponse = channel.readOutbound();
-        assertNotNull(errorResponse, "解码失败应回传错误响应");
-        assertEquals(ProtocolConstants.TYPE_RESPONSE, errorResponse.getType());
-        assertEquals(55L, errorResponse.getRequestId());
-        RpcResponse response = assertInstanceOf(RpcResponse.class, errorResponse.getPayload());
-        assertTrue(response.hasException());
+        RpcMessage failed = channel.readInbound();
+        assertNotNull(failed);
+        assertTrue(failed.hasDecodeError(), "解码失败应把原因带回上层");
+        assertEquals(55L, failed.getRequestId());
+        assertNull(channel.readOutbound(), "解码器不再自己写错误响应帧，交给上层按角色处理");
         assertTrue(channel.isOpen(), "单帧解码失败不应关闭连接");
     }
 

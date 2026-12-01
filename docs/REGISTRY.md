@@ -245,6 +245,7 @@ conduit:
 | 引用销毁时反注册 | `conduit-client`：`RpcInvocationHandlerCloseTest` |
 | ZK 临时节点/订阅/注销 | `ZookeeperRegistryTest`（Curator `TestingServer`） |
 | Etcd 租约/续租/前缀 watch | `EtcdRegistryTest`（内存 `EtcdOperations`） |
+| Nacos 适配器映射（注册 metadata/健康发现/订阅 fan-out/反订阅传回同一 listener） | `NacosRegistryTest`（假 `NamingService`，不连真实 Nacos） |
 | 真实 Nacos 注册发现 | `NacosRegistryCallTest`（无 Nacos 时跳过） |
 | 多节点 + 多 JVM 真实注册发现 | `conduit-it`：`MultiJvmRegistryIntegrationTest`（`-Dit.distributed=true`） |
 | 缺失适配模块的提示 | `RegistriesErrorMessageTest` |

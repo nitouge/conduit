@@ -47,9 +47,24 @@ public class NacosRegistry extends AbstractRegistry {
     private final Map<String, EventListener> nacosListeners = new ConcurrentHashMap<>();
 
     public NacosRegistry(String address) {
+        this(createNamingService(address));
+    }
+
+    /**
+     * 注入一个现成的 {@link NamingService}（单元测试/自定义客户端用）。
+     *
+     * <p>Nacos客户端本身就是接口，把「怎么连」与「怎么映射」解耦之后，注册/发现/订阅/反订阅的
+     * 语义可以完全脱离真实服务端验证——否则这个适配器只能靠「有Nacos才跑」的端到端用例覆盖。</p>
+     */
+    NacosRegistry(NamingService namingService) {
+        this.namingService = namingService;
+    }
+
+    private static NamingService createNamingService(String address) {
         try {
-            this.namingService = NamingFactory.createNamingService(address);
+            NamingService service = NamingFactory.createNamingService(address);
             log.info("[NacosRegistry] 已连接Nacos: {}", address);
+            return service;
         } catch (NacosException e) {
             throw new RpcException("连接Nacos失败: " + address, e);
         }

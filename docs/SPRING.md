@@ -113,6 +113,9 @@ private OrderService orderService;   // ← 必须是接口类型
 - **字段类型必须是接口**（JDK 动态代理要求），否则启动期直接抛 `RpcException`。
 - 注入发生在 `postProcessBeforeInitialization`，并且**沿继承链向上遍历字段**，父类里的
   `@RpcReference` 也能注入。
+- **Bean 被 AOP 代理过也能注入**：字段按 `AopUtils.getTargetClass(bean)` 找、值设在
+  `AopProxyUtils.getSingletonTarget` 得到的目标对象上。照 `bean.getClass()` 遍历代理类只会一条都找不到
+  ——而且不会报错，业务跑起来才发现字段是 `null`。拿不到目标对象时启动报错并说明原因。
 - 每个字段各自创建一个代理（没有"同参数复用"缓存）；`version/group/tag` 打包成 `ReferenceOptions`
   传给 `RpcInvocationHandler`，在每次调用时写入请求，由消费侧 `Router` 过滤。
 - `cluster` / `loadbalance` 是枚举；对应 SPI 名取自枚举的 `getType()`，所以自定义策略要先在

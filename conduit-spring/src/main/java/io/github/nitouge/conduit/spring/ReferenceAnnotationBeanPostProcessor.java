@@ -8,6 +8,8 @@ import io.github.nitouge.conduit.client.proxy.RpcInvocationHandler;
 import io.github.nitouge.conduit.cluster.ClusterOptions;
 import io.github.nitouge.conduit.common.exception.RpcException;
 import io.github.nitouge.conduit.registry.Registry;
+import org.springframework.aop.framework.AopProxyUtils;
+import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.ObjectProvider;
@@ -24,6 +26,10 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * <p>作为 {@link BeanPostProcessor} 必须早于普通Bean创建，故对 {@link Registry} / {@link RpcClient}
  * 采用 {@link ObjectProvider} 延迟获取——仅在首次处理到 {@code @RpcReference} 字段时才解析，
  * 避免把它们过早进入BPP注册阶段（否则它们会绕过部分BeanPostProcessor，Spring会发WARN）。</p>
+ *
+ * <p><b>被AOP代理过的Bean也要能注入</b>：按 {@code AopUtils.getTargetClass} 找字段声明、
+ * 把值设在 {@code AopProxyUtils.getSingletonTarget} 得到的目标对象上。照着 {@code bean.getClass()}
+ * 遍历代理类找字段，只会一条都找不到而静默漏注入。</p>
  */
 public class ReferenceAnnotationBeanPostProcessor implements BeanPostProcessor, DisposableBean {
 
@@ -52,8 +58,12 @@ public class ReferenceAnnotationBeanPostProcessor implements BeanPostProcessor, 
 
     @Override
     public Object postProcessBeforeInitialization(Object bean, @NonNull String beanName) throws BeansException {
+        // 按「目标类」遍历，而不是bean.getClass()：bean可能已经被更早的BeanPostProcessor包成了JDK/CGLIB代理，
+        // 代理类上没有@RpcReference字段——照着代理类遍历只会静默漏注入。
+        Class<?> targetClass = AopUtils.getTargetClass(bean);
+        Object target = injectionTarget(bean);
         // 沿继承链向上遍历，确保父类里的@RpcReference字段也被注入
-        for (Class<?> clazz = bean.getClass(); clazz != null && clazz != Object.class; clazz = clazz.getSuperclass()) {
+        for (Class<?> clazz = targetClass; clazz != null && clazz != Object.class; clazz = clazz.getSuperclass()) {
             for (Field field : clazz.getDeclaredFields()) {
                 RpcReference ref = field.getAnnotation(RpcReference.class);
                 if (ref == null) {
@@ -78,13 +88,29 @@ public class ReferenceAnnotationBeanPostProcessor implements BeanPostProcessor, 
                 handlers.add(handler);
                 field.setAccessible(true);
                 try {
-                    field.set(bean, proxy);
-                } catch (IllegalAccessException e) {
-                    throw new RpcException("注入@RpcReference失败: " + clazz.getName() + "#" + field.getName(), e);
+                    field.set(target, proxy);
+                } catch (IllegalAccessException | IllegalArgumentException e) {
+                    // 走到这里说明「字段属于目标对象，但我们拿不到目标对象」（例如被非Spring AOP的普通JDK代理包过）。
+                    // 宁可启动失败说清原因，也不要留个null字段到运行时才炸。
+                    throw new RpcException("@RpcReference注入失败: " + clazz.getName() + "#" + field.getName()
+                            + "，bean(" + beanName + ")的实际类型是 " + bean.getClass().getName()
+                            + " 且无法解析出目标对象（自定义代理请改用Spring AOP代理）", e);
                 }
             }
         }
         return bean;
+    }
+
+    /**
+     * 字段该设在哪个对象上。
+     *
+     * <p>Spring AOP代理（CGLIB/JDK）只是外壳，字段的宿主是<b>目标对象</b>：设在代理上时，
+     * CGLIB代理会让代理实例多一份自己的字段、JDK代理则直接抛IllegalArgumentException；
+     * 而业务代码始终运行在目标对象上，读到的会一直是null。</p>
+     */
+    private static Object injectionTarget(Object bean) {
+        Object singletonTarget = AopProxyUtils.getSingletonTarget(bean);
+        return (singletonTarget != null) ? singletonTarget : bean;
     }
 
     /**

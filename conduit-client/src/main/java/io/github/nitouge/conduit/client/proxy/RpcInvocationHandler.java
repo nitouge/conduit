@@ -292,8 +292,8 @@ public class RpcInvocationHandler implements InvocationHandler, AutoCloseable {
         }
         Object data = response.getData();
         if (data == null) {
-            // failsafe/failback 失败时会正常返回"空响应"（data=null）。若方法返回基本类型，
-            // 直接返回 null 会在调用方拆箱处抛 NPE——那是把框架的容错语义变成了业务崩溃。
+            // failsafe/failback失败时会正常返回"空响应"（data=null）。若方法返回基本类型，
+            // 直接返回null会在调用方拆箱处抛NPE——那是把框架的容错语义变成了业务崩溃。
             return primitiveDefault(method.getReturnType(), method);
         }
         return data;

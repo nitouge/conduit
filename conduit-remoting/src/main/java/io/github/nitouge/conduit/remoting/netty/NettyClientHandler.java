@@ -33,6 +33,19 @@ public class NettyClientHandler extends SimpleChannelInboundHandler<RpcMessage> 
 
     @Override
     protected void channelRead0(ChannelHandlerContext ctx, RpcMessage msg) {
+        // 本端读不懂这一帧的body（未知codec/损坏报文）：只失败这一个请求，连接保留。
+        // 解码器已经整帧跳过，其它在途请求不受影响——这正是"帧隔离"的意义。
+        if (msg.hasDecodeError()) {
+            Set<Long> inFlight = ctx.channel().attr(NettyClient.IN_FLIGHT).get();
+            if (inFlight != null) {
+                inFlight.remove(msg.getRequestId());
+            }
+            log.warn("[NettyClientHandler] 响应无法解码requestId={}，仅失败该调用（连接保留）: {}",
+                    msg.getRequestId(), msg.getDecodeError().toString());
+            PendingRequests.completeExceptionally(msg.getRequestId(),
+                    new RpcException("响应解码失败: " + msg.getDecodeError().getMessage(), msg.getDecodeError()));
+            return;
+        }
         if (!(msg.getPayload() instanceof RpcResponse response)) {
             log.warn("[NettyClientHandler] 收到非响应帧(type={}, requestId={})，关闭连接: {}",
                     ProtocolConstants.typeName(msg.getType()), msg.getRequestId(), ctx.channel().remoteAddress());
@@ -47,7 +60,7 @@ public class NettyClientHandler extends SimpleChannelInboundHandler<RpcMessage> 
         if (inFlight != null) {
             inFlight.remove(msg.getRequestId());
         }
-        log.debug("[NettyClientHandler] 收到响应 requestId={}, hasException={}, from {}",
+        log.debug("[NettyClientHandler] 收到响应requestId={}, hasException={}, from {}",
                 msg.getRequestId(), response.hasException(), ctx.channel().remoteAddress());
         PendingRequests.complete(msg.getRequestId(), response);
     }

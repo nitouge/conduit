@@ -17,7 +17,10 @@ Conduit 的测试按"四层 + 三阶段"组织：四层是**跑在哪**，三阶
 
 | 关注点 | 用例 |
 | --- | --- |
-| 协议编解码 | `conduit-protocol`：`RpcCodecTest`（请求/响应/心跳/握手往返、gzip 阈值、非法 magic/版本/codec/length、解码失败回错误响应）、`CompressorTest`、`ProtocolOptionsTest` |
+| 协议编解码 | `conduit-protocol`：`RpcCodecTest`（请求/响应/心跳/握手往返、gzip 阈值、非法 magic/版本/length 断链、未知 codec/压缩只跳帧、帧隔离）、`CompressorTest`、`ProtocolOptionsTest` |
+| 帧隔离（坏帧不打断连接） | `conduit-remoting`：`FrameIsolationTest`（坏响应只失败对应调用、坏请求回错误响应、后续帧照常） |
+| 服务端方法缓存 | `conduit-server`：`MethodCacheTest`（命中复用、重载区分、继承方法、非public实现类可访问） |
+| `@RpcReference` 注入穿透 AOP | `conduit-spring`：`ReferenceAnnotationBeanPostProcessorTest`（JDK/CGLIB 代理、父类字段、容器关闭反注册） |
 | 序列化 | `conduit-serialization`：`SerializerSpiTest`（四种实现 SPI 装载、JSON 无 default typing、参数类型转型）、`SerializerEdgeCaseTest`（空参数/null 实参/数组/attachments/64KB 大报文） |
 | 请求响应匹配 | `conduit-remoting`：`PendingRequestsTest`（唯一 id、恰好一次完成、未知 id 忽略、异常完成、并发完成只有一个赢家） |
 | 超时 | `FixesTest.timeoutCleansPendingRequests`、`ChaosIntegrationTest.timeoutLeavesNoPendingRequests` |

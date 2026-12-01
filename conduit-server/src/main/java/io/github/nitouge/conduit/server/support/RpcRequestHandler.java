@@ -33,7 +33,7 @@ import java.util.concurrent.CompletionException;
  * <p><b>请求边界（Filter链 + 上下文还原）：</b></p>
  * <ol>
  *   <li>进入时把 {@link RpcRequest#getAttachments()}（traceId/spanId/幂等键/灰度标签等）还原到
- *       {@link RpcContext}，并把 trace/span 绑定到 MDC；</li>
+ *       {@link RpcContext}，并把trace/span绑定到MDC；</li>
  *   <li>经提供侧 {@link Filter} 链，链尾终端才反射调用业务方法；</li>
  *   <li>{@code finally} 清空线程本地状态，避免串到线程池里的下一个请求。</li>
  * </ol>
@@ -46,8 +46,12 @@ public class RpcRequestHandler implements RequestHandler {
     private static final Logger log = LoggerFactory.getLogger(RpcRequestHandler.class);
 
     private final ServiceCache serviceCache;
+
     /** 提供侧filter链（按order排序、已过滤PROVIDER侧）；无filter时为空列表 */
     private final List<Filter> providerFilters;
+
+    /** 反射方法缓存：(实现类, 方法名, 参数类型) -> 可访问的Method，避免每请求重做getMethod */
+    private final MethodCache methodCache = new MethodCache();
 
     public RpcRequestHandler(ServiceCache serviceCache) {
         this.serviceCache = serviceCache;
@@ -56,7 +60,7 @@ public class RpcRequestHandler implements RequestHandler {
 
     @Override
     public CompletableFuture<RpcResponse> handle(RpcRequest request) {
-        // 故意用局部变量而不是实例字段：本 handler 是线程池共享的单例，实例字段会在并发请求间互相覆盖
+        // 故意用局部变量而不是实例字段：本handler是线程池共享的单例，实例字段会在并发请求间互相覆盖
         TraceContext.MdcSnapshot mdc = restoreContext(request);
         try {
             FilterChain chain = FilterChainBuilder.build(providerFilters, terminal());
@@ -67,7 +71,7 @@ public class RpcRequestHandler implements RequestHandler {
                     request.getInterfaceName(), request.getMethodName(), t.toString());
             return CompletableFuture.completedFuture(RpcResponse.error(t));
         } finally {
-            // chain.invoke 的同步部分已结束（业务方法已返回，或已把 async future 交出来）：
+            // chain.invoke的同步部分已结束（业务方法已返回，或已把async future交出来）：
             // 此时必须清理线程本地状态——业务线程马上要回到线程池服务下一个请求。
             TraceContext.restoreMdc(mdc);
             RpcContext.removeContext();
@@ -75,12 +79,12 @@ public class RpcRequestHandler implements RequestHandler {
     }
 
     /**
-     * 把请求里的 attachments 还原到 {@link RpcContext}，并把 trace 三元组绑定到 MDC。
+     * 把请求里的attachments还原到 {@link RpcContext}，并把trace三元组绑定到MDC。
      *
-     * <p>traceId 由消费侧 {@code TraceFilter} 生成/沿用；这里只做还原，不再生成——提供侧如果自己造
+     * <p>traceId由消费侧 {@code TraceFilter} 生成/沿用；这里只做还原，不再生成——提供侧如果自己造
      * traceId，整条链就断成两截了。</p>
      *
-     * @return 绑定前的 MDC 快照，供 {@code finally} 恢复
+     * @return 绑定前的MDC快照，供 {@code finally} 恢复
      */
     private TraceContext.MdcSnapshot restoreContext(RpcRequest request) {
         Map<String, String> attachments = request.getAttachments();
@@ -104,9 +108,9 @@ public class RpcRequestHandler implements RequestHandler {
                     throw new RpcException("未找到服务实现: " + req.getInterfaceName());
                 }
 
-                // 用paramTypes精确定位重载方法；setAccessible兼容非public实现类
-                Method method = impl.getClass().getMethod(req.getMethodName(), req.getParamTypes());
-                method.setAccessible(true);
+                // 用paramTypes精确定位重载方法；结果按(实现类,方法,参数类型)缓存，
+                // 命中后不再重复getMethod + setAccessible（热点路径上的纯浪费）
+                Method method = methodCache.lookup(impl.getClass(), req.getMethodName(), req.getParamTypes());
                 log.debug("[RpcRequestHandler] 反射调用 {}#{} on {}",
                         req.getInterfaceName(), req.getMethodName(), impl.getClass().getSimpleName());
                 Object result = method.invoke(impl, req.getArgs());

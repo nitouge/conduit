@@ -422,8 +422,8 @@ sequenceDiagram
 6. 服务端 `RpcDecoder` 解码 → `NettyServerHandler`：`CANCEL` 帧直接取消在途调用；业务帧先做
    deadline 预检（已过期不占业务线程），再登记 `ServerCallRegistry` 并派发业务线程池（池满立即回「繁忙」）。
 7. 业务线程上：`RpcRequestHandler` 先把 attachments 还原到 `RpcContext`、把 trace 三元组绑到 MDC，
-   再过**提供侧 Filter 链**，链尾取实现 → `getMethod` → 反射调用；provider 返回 `CompletableFuture`
-   时映射而不阻塞业务线程。
+   再过**提供侧 Filter 链**，链尾取实现 → 查方法缓存（命中直接用，首次才 `getMethod` + `setAccessible`）
+   → 反射调用；provider 返回 `CompletableFuture` 时映射而不阻塞业务线程。
 8. 响应按**原 requestId** 回写；客户端按 requestId complete future：同步调用在 `get(剩余预算)` 处展开，
    异步直接把 future 交给调用方（在其上下文快照里完成）。
 9. 超时/放弃：客户端发 `CANCEL` 通知服务端中断；本地 deadline 到点则由服务端自我中断并回错误帧。
