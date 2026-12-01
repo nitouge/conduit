@@ -199,6 +199,20 @@ public class ZookeeperRegistry extends AbstractRegistry {
     }
 
     @Override
+    protected void doUnsubscribe(String serviceName) {
+        CuratorCache cache = caches.remove(serviceName);
+        if (cache == null) {
+            return;
+        }
+        try {
+            cache.close();
+            log.debug("[ZookeeperRegistry] 取消订阅 {} 成功", serviceName);
+        } catch (Exception e) {
+            throw new RpcException("取消订阅ZooKeeper服务失败: " + serviceName, e);
+        }
+    }
+
+    @Override
     public void destroy() {
         if (!closed.compareAndSet(false, true)) {
             return;

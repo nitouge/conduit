@@ -4,15 +4,19 @@ import io.github.nitouge.conduit.api.annotation.RpcReference;
 import io.github.nitouge.conduit.client.ReferenceOptions;
 import io.github.nitouge.conduit.client.RpcClient;
 import io.github.nitouge.conduit.client.proxy.RpcClientProxy;
+import io.github.nitouge.conduit.client.proxy.RpcInvocationHandler;
 import io.github.nitouge.conduit.cluster.ClusterOptions;
 import io.github.nitouge.conduit.common.exception.RpcException;
 import io.github.nitouge.conduit.registry.Registry;
 import org.springframework.beans.BeansException;
+import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.lang.NonNull;
 
 import java.lang.reflect.Field;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * 处理 {@code @RpcReference} 字段：为其创建一个走注册中心发现 + 集群容错 + 负载均衡的动态代理并注入。
@@ -21,11 +25,17 @@ import java.lang.reflect.Field;
  * 采用 {@link ObjectProvider} 延迟获取——仅在首次处理到 {@code @RpcReference} 字段时才解析，
  * 避免把它们过早进入BPP注册阶段（否则它们会绕过部分BeanPostProcessor，Spring会发WARN）。</p>
  */
-public class ReferenceAnnotationBeanPostProcessor implements BeanPostProcessor {
+public class ReferenceAnnotationBeanPostProcessor implements BeanPostProcessor, DisposableBean {
 
     private final ObjectProvider<Registry> registryProvider;
     private final ObjectProvider<RpcClient> clientProvider;
     private final ObjectProvider<ConduitProperties> propertiesProvider;
+
+    /**
+     * 已创建的引用处理器。容器关闭时逐个反注册订阅——不这样做，每次启动/刷新容器都会在
+     * 注册中心侧留下这批评判不再需要的listener（进程长跑 + 容器热刷新时会持续累积）。
+     */
+    private final List<RpcInvocationHandler> handlers = new CopyOnWriteArrayList<>();
 
     // 延迟解析后缓存（Bean后处理发生在容器刷新的单线程阶段，volatile足以保证可见性）
     private volatile Registry registry;
@@ -54,7 +64,7 @@ public class ReferenceAnnotationBeanPostProcessor implements BeanPostProcessor {
                             + clazz.getName() + "#" + field.getName()
                             + "的类型" + field.getType().getName() + "不是接口");
                 }
-                Object proxy = RpcClientProxy.create(
+                RpcInvocationHandler handler = RpcClientProxy.createHandler(
                         field.getType(),
                         registry(),
                         client(),
@@ -64,6 +74,8 @@ public class ReferenceAnnotationBeanPostProcessor implements BeanPostProcessor {
                         clusterOptions(ref),
                         new ReferenceOptions(ref.version(), ref.group(), ref.tag())
                 );
+                Object proxy = handler.newProxy();
+                handlers.add(handler);
                 field.setAccessible(true);
                 try {
                     field.set(bean, proxy);
@@ -118,5 +130,19 @@ public class ReferenceAnnotationBeanPostProcessor implements BeanPostProcessor {
             p = this.properties = propertiesProvider.getObject();
         }
         return p;
+    }
+
+    /**
+     * 容器关闭：释放所有引用持有的注册中心订阅。
+     *
+     * <p>顺序不保证——注册中心可能已经先被销毁（{@code Registry.destroy()}），
+     * 反注册失败只记日志，不影响关闭流程。</p>
+     */
+    @Override
+    public void destroy() {
+        for (RpcInvocationHandler handler : handlers) {
+            handler.close();
+        }
+        handlers.clear();
     }
 }

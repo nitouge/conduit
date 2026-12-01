@@ -461,11 +461,13 @@ sequenceDiagram
     C->>R: subscribe(接口全名, listener)
     Note over R: 首个订阅者注册唯一后端监听器<br/>后续只本地追加 + 回放缓存
     R-->>C: push 变更 → 刷新缓存(非空) → fan-out 给所有 listener
+    Note over C,R: 引用销毁：unsubscribe(listener)<br/>移除最后一个 listener 时才释放后端订阅
     Note over P,R: 停机：先 unregister，再关闭 Netty
 ```
 
-- `AbstractRegistry` 统一做三件事：缓存兜底（只缓存非空）、订阅幂等（每服务一个后端监听器 + 本地 fan-out）、
-  空事件不毒化缓存。适配器细节见 [REGISTRY.md](REGISTRY.md)。
+- `AbstractRegistry` 统一做四件事：缓存兜底（只缓存非空）、缓存写入带序（慢的 discover 不覆盖
+  期间的新推送）、订阅幂等（每服务一个后端监听器 + 本地 fan-out）、订阅可释放（`unsubscribe`）。
+  适配器细节见 [REGISTRY.md](REGISTRY.md)。
 - `serviceName` 恒为**接口全限定名**；version/group/tag/zone 作为实例属性发布，由消费侧 Router 过滤
   （接口级 vs 应用级发现的取舍见 [REGISTRY.md](REGISTRY.md) §7）。
 

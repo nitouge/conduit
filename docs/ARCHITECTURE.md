@@ -385,7 +385,8 @@ sequenceDiagram
    `ClusterOptions` + `ReferenceOptions` 传给代理。
 2. 代理对象注入到业务字段，业务代码拿到的就是一个"看起来是本地接口"的对象。
 3. 订阅只是感知变更的增强：`Registry.subscribe(serviceName, listener)` 失败**不阻断**代理创建，
-   真正调用时仍走 `discover`（带本地缓存兜底）。
+   真正调用时仍走 `discover`（带本地缓存兜底）；引用销毁时用同一个 listener 反注册
+   （Spring 下由 `ReferenceAnnotationBeanPostProcessor` 在容器关闭时统一释放）。
 4. 进入就绪状态，等待业务对代理方法的调用。
 
 ```mermaid

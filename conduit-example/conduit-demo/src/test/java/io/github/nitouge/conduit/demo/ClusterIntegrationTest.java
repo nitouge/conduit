@@ -57,6 +57,10 @@ class ClusterIntegrationTest {
             }
 
             @Override
+            public void unsubscribe(String serviceName, NotifyListener listener) {
+            }
+
+            @Override
             public void destroy() {
             }
         };

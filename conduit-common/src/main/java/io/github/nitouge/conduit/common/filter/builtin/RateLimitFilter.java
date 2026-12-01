@@ -13,7 +13,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * QPS 限流Filter（提供侧，令牌桶）：限制单方法/全服务每秒可进入的请求数，超限快速失败。
+ * QPS限流Filter（提供侧，令牌桶）：限制单方法/全服务每秒可进入的请求数，超限快速失败。
  *
  * <p><b>与 {@link ActiveLimitFilter} 的分工</b>：并发隔离挡的是「同时在跑的请求数」（持续流量稳定、
  * 突发时也有效），令牌桶挡的是「单位时间进入的请求数」（防瞬时尖峰把下游/线程池冲垮）。两者互补，
@@ -33,12 +33,12 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p><b>快速失败</b>：拿不到令牌立即以 {@link RpcException} 失败，与并发隔离一致——限流的意义就是
  * 拒绝，不是排队。排队只会把超时和内存一起放大。</p>
  *
- * <p>取舍：桶按 JVM 本地计数，多实例部署时是「每实例 QPS」而不是集群总 QPS；需要集群总量时
+ * <p>取舍：桶按JVM本地计数，多实例部署时是「每实例QPS」而不是集群总QPS；需要集群总量时
  * 应接集中式限流（Redis/网关），不属于本Filter职责。配置在桶创建时读取一次，运行期变更需重启或换实现。</p>
  */
 public class RateLimitFilter implements Filter {
 
-    /** 每方法默认 QPS */
+    /** 每方法默认QPS */
     private static final int DEFAULT_QPS = 1000;
 
     private final Map<String, TokenBucket> methodBuckets = new ConcurrentHashMap<>();
@@ -73,7 +73,7 @@ public class RateLimitFilter implements Filter {
 
     @Override
     public int order() {
-        // 比并发隔离(50)更外层：QPS 是更便宜也更早的拒绝，先挡掉不该进来的流量
+        // 比并发隔离(50)更外层：QPS是更便宜也更早的拒绝，先挡掉不该进来的流量
         return 40;
     }
 
@@ -119,10 +119,10 @@ public class RateLimitFilter implements Filter {
     }
 
     /**
-     * 令牌桶：容量与速率都等于 QPS（1 秒的量），允许一次突发打满，之后按速率匀速补充。
+     * 令牌桶：容量与速率都等于QPS（1秒的量），允许一次突发打满，之后按速率匀速补充。
      *
-     * <p>用 {@code synchronized} 而不是 CAS 重试：临界区只有几次浮点运算，锁竞争远小于自旋浪费；
-     * 每秒最多 1000~几万次加锁在 JVM 里可以忽略。</p>
+     * <p>用 {@code synchronized} 而不是CAS重试：临界区只有几次浮点运算，锁竞争远小于自旋浪费；
+     * 每秒最多1000~几万次加锁在JVM里可以忽略。</p>
      */
     private static final class TokenBucket {
 

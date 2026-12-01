@@ -109,8 +109,20 @@ public final class TestRegistries {
 
         @Override
         public void subscribe(String serviceName, NotifyListener listener) {
-            listeners.computeIfAbsent(serviceName, k -> new CopyOnWriteArrayList<>()).add(listener);
+            listeners.computeIfAbsent(serviceName, k -> new CopyOnWriteArrayList<>()).addIfAbsent(listener);
             listener.notify(discover(serviceName));
+        }
+
+        @Override
+        public void unsubscribe(String serviceName, NotifyListener listener) {
+            CopyOnWriteArrayList<NotifyListener> list = listeners.get(serviceName);
+            if (list == null) {
+                return;
+            }
+            list.remove(listener);
+            if (list.isEmpty()) {
+                listeners.remove(serviceName, list);
+            }
         }
 
         @Override
@@ -147,6 +159,10 @@ public final class TestRegistries {
 
         @Override
         public void subscribe(String serviceName, NotifyListener listener) {
+        }
+
+        @Override
+        public void unsubscribe(String serviceName, NotifyListener listener) {
         }
 
         @Override

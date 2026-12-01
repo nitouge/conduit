@@ -19,7 +19,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 public class InMemoryRegistry implements Registry {
 
     private final Map<String, CopyOnWriteArrayList<ServiceMeta>> store = new ConcurrentHashMap<>();
-    private final Map<String, List<NotifyListener>> listeners = new ConcurrentHashMap<>();
+    private final Map<String, CopyOnWriteArrayList<NotifyListener>> listeners = new ConcurrentHashMap<>();
 
     @Override
     public void register(ServiceMeta service) {
@@ -49,8 +49,29 @@ public class InMemoryRegistry implements Registry {
 
     @Override
     public void subscribe(String serviceName, NotifyListener listener) {
-        listeners.computeIfAbsent(serviceName, k -> new CopyOnWriteArrayList<>()).add(listener);
+        if (listener == null) {
+            return;
+        }
+        // addIfAbsent：同一个 listener 重复订阅只留一条，否则推送会重复回调、且取消一次还留着一条
+        listeners.computeIfAbsent(serviceName, k -> new CopyOnWriteArrayList<>()).addIfAbsent(listener);
         listener.notify(discover(serviceName)); // 立即推一次当前列表
+    }
+
+    @Override
+    public void unsubscribe(String serviceName, NotifyListener listener) {
+        if (listener == null) {
+            return;
+        }
+        CopyOnWriteArrayList<NotifyListener> list = listeners.get(serviceName);
+        if (list == null) {
+            return;
+        }
+        list.remove(listener);
+        if (list.isEmpty()) {
+            // 与注册表同步移除，避免空列表长期占着 serviceName（ConcurrentHashMap.remove(k, v)
+            // 只在仍是同一个列表时移除，并发订阅的竞态下不会误删）
+            listeners.remove(serviceName, list);
+        }
     }
 
     @Override

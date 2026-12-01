@@ -25,6 +25,17 @@ public interface Registry {
     /** 订阅某服务的实例变更，变更时回调 {@link NotifyListener} */
     void subscribe(String serviceName, NotifyListener listener);
 
+    /**
+     * 取消订阅，释放 {@link #subscribe} 注册的 listener。
+     *
+     * <p>不释放会怎样：listener 只增不减，长跑进程里每次创建引用都留一条；
+     * 有 watch/长轮询的后端还会一直占着监听器。实现方应在<b>最后一个</b> listener 被移除时
+     * 真正释放后端订阅（见 {@code AbstractRegistry}）。</p>
+     *
+     * <p>实现应保证幂等：未知 listener、重复取消都是无操作。</p>
+     */
+    void unsubscribe(String serviceName, NotifyListener listener);
+
     /** 关闭注册中心客户端，释放连接 */
     void destroy();
 }

@@ -7,10 +7,10 @@
 
 ## 1. 为什么需要注册中心
 
-直连模式（M1）把提供者地址写死，在真实微服务里立刻失效：提供者是多台机器、会扩容缩容、会宕机、
+直连模式把提供者地址写死，在真实微服务里立刻失效：提供者是多台机器、会扩容缩容、会宕机、
 容器会漂移。消费者真正需要的是一份**实时维护的"服务地址名录"**——注册中心就是这份电话簿。
 
-顺着电话簿想，RPC 对注册中心的全部诉求只有四件事：
+顺着电话簿想，RPC 对注册中心的全部诉求只有五件事：
 
 | 能力 | 谁来做 | 说人话 | 接口方法 |
 | --- | --- | --- | --- |
@@ -18,12 +18,14 @@
 | 注销 | 提供者 | 优雅下线时把自己划掉 | `unregister(ServiceMeta)` |
 | 发现 | 消费者 | 查一次：X 服务现在有哪些地址 | `discover(String)` |
 | 监听 | 消费者 | 订阅 X 服务，地址一变就通知我 | `subscribe(String, NotifyListener)` |
+| 取消监听 | 消费者 | 我不关心了，别再通知我（也把后端订阅放掉） | `unsubscribe(String, NotifyListener)` |
 
 `discover` 是"拉一次快照"，`subscribe` 是"以后每次变化都告诉我"，两者互补：启动时先拿初始列表，
-之后靠订阅增量更新。
+之后靠订阅增量更新。`unsubscribe` 不是可有可无的对称方法——引用会被反复创建销毁，
+没有它 listener 就只增不减。
 
-**这四问也是看懂三种中间件的最佳视角**：不管表面术语多不一样，只需回答——怎么注册、
-怎么让死节点自动消失、怎么查、怎么订阅变化。
+**这五问也是看懂三种中间件的最佳视角**：不管表面术语多不一样，只需回答——怎么注册、
+怎么让死节点自动消失、怎么查、怎么订阅变化、怎么退订。
 
 ---
 
@@ -69,19 +71,26 @@ Registry nacos    = Registries.getRegistry("nacos", "127.0.0.1:8848");
 
 ## 3. 公共实现：`AbstractRegistry`
 
-三种适配器都继承 `AbstractRegistry`，统一提供三件事：
+三种适配器都继承 `AbstractRegistry`，统一提供四件事：
 
 1. **本地缓存兜底**：成功发现/收到推送后缓存最近一次**非空**列表；注册中心不可用时 `discover`
    退化为缓存，而不是抛异常或返回空。注册中心是"变更通知者"，不是调用路径上的强依赖；
-2. **订阅幂等 + 本地 fan-out**：同一 service 只向后端注册**一个**监听器，多个业务 listener 在本地分发，
+2. **缓存写入带序号**：discover 与 push 是两条并发写通道，"谁最后写到谁赢"会让一次**慢的旧**
+   discover 冲掉期间发生的新推送；所以 discover 在**发起时**、push 在**到达时**各领一个单调递增
+   序号，写缓存时只接受更大的序号；
+3. **订阅幂等 + 本地 fan-out**：同一 service 只向后端注册**一个**监听器，多个业务 listener 在本地分发，
    避免每次调用都往 ZK/Nacos 挂一个 watcher；
-3. **只缓存非空事件**：空列表不覆盖缓存，避免"注册中心抖动推了个空事件"把兜底数据毒化。
+4. **订阅可释放**：`unsubscribe` 移走一个 listener，移走**最后一个**时才调 `doUnsubscribe` 释放后端
+   订阅（Nacos 反注册 listener、ZK 关 `CuratorCache`、Etcd 关 watcher）。没有这一步，listener
+   只增不减，容器热刷新时尤其明显。
+
+另外，空列表不覆盖缓存，避免"注册中心抖动推了个空事件"把兜底数据毒化。
 
 注册时序也是刻意设计的：服务端**先 bind 端口成功、再注册到注册中心**，消除"可被发现但连不上"的窗口。
 
 ---
 
-## 4. 三种适配器：回答同样四个问题
+## 4. 三种适配器：回答同样五个问题
 
 | 问题 | Nacos | ZooKeeper | Etcd |
 | --- | --- | --- | --- |
@@ -89,6 +98,7 @@ Registry nacos    = Registries.getRegistry("nacos", "127.0.0.1:8848");
 | 死节点怎么消失 | 客户端心跳，超时摘除 | 会话断开，临时节点自动删除 | TTL 到期（默认 30s），后台每 10s `keepAlive` |
 | 怎么查 | `selectInstances(healthy=true)` | 读子节点 + 节点数据 | 按前缀 `range` |
 | 怎么订阅 | `subscribe` 回调（UDP push + 长轮询兜底） | `CuratorCache` 监听子节点增删改（自动重注册） | 前缀 `watch`（MVCC revision 持续推） |
+| 怎么退订 | `unsubscribe(name, listener)`，需传回同一 listener | 关掉 `CuratorCache` | 关掉 watcher |
 
 ### 4.1 Nacos（默认）
 
@@ -106,7 +116,7 @@ conduit:
     address: 127.0.0.1:8848
 ```
 
-Nacos 自带"服务-实例"发现模型，与 `Registry` 四方法几乎一一对应，适配成本最低；
+Nacos 自带"服务-实例"发现模型，与 `Registry` 的五个方法几乎一一对应，适配成本最低；
 Spring/starter 已默认携带该模块，只用 ZK/Etcd 的项目可排除。
 
 ### 4.2 ZooKeeper
@@ -229,7 +239,10 @@ conduit:
 
 | 关注点 | 用例 |
 | --- | --- |
-| 缓存兜底、订阅幂等/fan-out | `AbstractRegistryCacheTest` |
+| 缓存兜底、只缓存非空 | `AbstractRegistryCacheTest` |
+| 缓存写序（慢 discover 不覆盖新推送） | `AbstractRegistryCacheOrderingTest` |
+| 订阅幂等/fan-out、反订阅与后端释放 | `AbstractRegistrySubscribeTest`、`InMemoryRegistryTest` |
+| 引用销毁时反注册 | `conduit-client`：`RpcInvocationHandlerCloseTest` |
 | ZK 临时节点/订阅/注销 | `ZookeeperRegistryTest`（Curator `TestingServer`） |
 | Etcd 租约/续租/前缀 watch | `EtcdRegistryTest`（内存 `EtcdOperations`） |
 | 真实 Nacos 注册发现 | `NacosRegistryCallTest`（无 Nacos 时跳过） |

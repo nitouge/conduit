@@ -96,6 +96,10 @@ class FixesTest {
                 }
 
                 @Override
+                public void unsubscribe(String serviceName, NotifyListener listener) {
+                }
+
+                @Override
                 public void destroy() {
                 }
             };

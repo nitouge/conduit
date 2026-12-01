@@ -3,6 +3,7 @@ package io.github.nitouge.conduit.registry.nacos;
 import com.alibaba.nacos.api.exception.NacosException;
 import com.alibaba.nacos.api.naming.NamingFactory;
 import com.alibaba.nacos.api.naming.NamingService;
+import com.alibaba.nacos.api.naming.listener.EventListener;
 import com.alibaba.nacos.api.naming.listener.NamingEvent;
 import com.alibaba.nacos.api.naming.pojo.Instance;
 import io.github.nitouge.conduit.api.ServiceMeta;
@@ -16,6 +17,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 基于Nacos的注册中心实现。把四个能力映射到Nacos NamingService：
@@ -40,6 +42,9 @@ public class NacosRegistry extends AbstractRegistry {
     static final String META_ZONE = "conduit.zone";
 
     private final NamingService namingService;
+
+    /** 已注册到Nacos的监听器：serviceName -> listener（取消订阅要传回同一个实例） */
+    private final Map<String, EventListener> nacosListeners = new ConcurrentHashMap<>();
 
     public NacosRegistry(String address) {
         try {
@@ -98,17 +103,34 @@ public class NacosRegistry extends AbstractRegistry {
     @Override
     protected void doSubscribe(String serviceName, NotifyListener listener) {
         try {
-            namingService.subscribe(serviceName, event -> {
+            // Nacos的unsubscribe要求传回subscribe时那个listener实例，所以必须留住引用
+            EventListener eventListener = event -> {
                 if (event instanceof NamingEvent) {
                     List<Instance> instances = ((NamingEvent) event).getInstances();
                     log.debug("[NacosRegistry] Nacos push事件 {}: {}个实例",
                             serviceName, instances == null ? 0 : instances.size());
                     listener.notify(toServiceMetas(serviceName, instances));
                 }
-            });
+            };
+            namingService.subscribe(serviceName, eventListener);
+            nacosListeners.put(serviceName, eventListener);
             log.debug("[NacosRegistry] Nacos返回subscribe成功 {}", serviceName);
         } catch (NacosException e) {
             throw new RpcException("订阅Nacos服务失败: " + serviceName, e);
+        }
+    }
+
+    @Override
+    protected void doUnsubscribe(String serviceName) {
+        EventListener eventListener = nacosListeners.remove(serviceName);
+        if (eventListener == null) {
+            return;
+        }
+        try {
+            namingService.unsubscribe(serviceName, eventListener);
+            log.debug("[NacosRegistry] 取消订阅 {} 成功", serviceName);
+        } catch (NacosException e) {
+            throw new RpcException("取消订阅Nacos服务失败: " + serviceName, e);
         }
     }
 

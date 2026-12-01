@@ -151,6 +151,13 @@ public class EtcdRegistry extends AbstractRegistry {
     }
 
     @Override
+    protected void doUnsubscribe(String serviceName) {
+        AutoCloseable watcher = watchers.remove(serviceName);
+        closeQuietly(watcher);
+        log.debug("[EtcdRegistry] 取消订阅 {} 成功", serviceName);
+    }
+
+    @Override
     public void destroy() {
         if (!closed.compareAndSet(false, true)) {
             return;

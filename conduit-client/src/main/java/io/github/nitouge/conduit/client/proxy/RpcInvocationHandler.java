@@ -20,6 +20,7 @@ import io.github.nitouge.conduit.common.filter.FilterChainBuilder;
 import io.github.nitouge.conduit.common.filter.FilterLoader;
 import io.github.nitouge.conduit.common.filter.Side;
 import io.github.nitouge.conduit.common.spi.ExtensionLoader;
+import io.github.nitouge.conduit.registry.NotifyListener;
 import io.github.nitouge.conduit.registry.Registry;
 import org.apache.commons.collections4.MapUtils;
 import org.slf4j.Logger;
@@ -27,6 +28,7 @@ import org.slf4j.LoggerFactory;
 
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -58,7 +60,7 @@ import java.util.concurrent.TimeoutException;
  *   后清空当前线程上下文（一次性语义）。</li>
  * </ul>
  */
-public class RpcInvocationHandler implements InvocationHandler {
+public class RpcInvocationHandler implements InvocationHandler, AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(RpcInvocationHandler.class);
 
@@ -94,7 +96,18 @@ public class RpcInvocationHandler implements InvocationHandler {
     /** 消费侧filter链（按order排序、已过滤CONSUMER侧）；无filter时为空列表 */
     private final List<Filter> consumerFilters;
 
-    /** M1直连构造（默认集群参数；直连模式不使用Cluster，参数仅保留一致性） */
+    /**
+     * 订阅时注册给注册中心的listener。
+     *
+     * <p>要留住它才能反注册：接口对应的实例列表一变就多一条回调，代理不断创建/销毁而从不反注册，
+     * 长跑进程里这些listener只增不减。</p>
+     */
+    private volatile NotifyListener notifyListener;
+
+    /** 是否已反注册（close幂等） */
+    private volatile boolean closed;
+
+    /** 直连构造（默认集群参数；直连模式不使用Cluster，参数仅保留一致性） */
     public RpcInvocationHandler(Class<?> interfaceClass, ServiceMeta target, RpcClient client, long timeoutMillis) {
         this(interfaceClass, target, client, timeoutMillis, ClusterOptions.defaults(), ReferenceOptions.empty());
     }
@@ -164,12 +177,39 @@ public class RpcInvocationHandler implements InvocationHandler {
         this.consumerFilters = FilterLoader.load(Side.CONSUMER);
         // 订阅只是感知列表变更的增强，失败不应阻断代理创建；invoke时仍走discover（带缓存兜底）。
         try {
-            registry.subscribe(interfaceClass.getName(), services ->
+            NotifyListener listener = services ->
                     log.info("发现服务{}提供者列表变更：{}个实例",
-                            interfaceClass.getName(), services == null ? 0 : services.size()));
+                            interfaceClass.getName(), services == null ? 0 : services.size());
+            registry.subscribe(interfaceClass.getName(), listener);
+            this.notifyListener = listener;
         } catch (Exception e) {
             log.warn("订阅服务{}失败（不影响调用，invoke时仍走discover兜底）: {}",
                     interfaceClass.getName(), e.toString());
+        }
+    }
+
+    /** 生成该处理器对应的接口代理（{@link RpcClientProxy} 与Spring注入共用） */
+    public Object newProxy() {
+        return Proxy.newProxyInstance(interfaceClass.getClassLoader(),
+                new Class<?>[]{interfaceClass}, this);
+    }
+
+    /**
+     * 反注册订阅（幂等）。引用不再使用时调用；销毁后代理仍可用，只是不再收到推送。
+     *
+     * <p>注册中心已关闭等情况下反注册会失败，这里只记日志——调用方通常正在关停，不该因清理失败中断。</p>
+     */
+    @Override
+    public void close() {
+        if (closed || registry == null || notifyListener == null) {
+            return;
+        }
+        closed = true;
+        try {
+            registry.unsubscribe(interfaceClass.getName(), notifyListener);
+            log.debug("已反注册服务{}的订阅", interfaceClass.getName());
+        } catch (Exception e) {
+            log.debug("反注册服务{}的订阅失败（可能正在关闭）: {}", interfaceClass.getName(), e.toString());
         }
     }
 
@@ -232,7 +272,7 @@ public class RpcInvocationHandler implements InvocationHandler {
     private Object invokeSync(RpcRequest request, Method method) throws Throwable {
         FilterChain chain = FilterChainBuilder.build(consumerFilters, terminal());
 
-        // 等待上限 = min(本引用超时, deadline - now)：deadline 是整条链路共享的预算，
+        // 等待上限 = min(本引用超时, deadline - now)：deadline是整条链路共享的预算，
         // 上游给了更早的截止时间，这里就不该按自己的超时傻等
         long budget = RpcAttachments.budgetMillis(request, timeoutMillis, System.currentTimeMillis());
         RpcResponse response;
@@ -260,10 +300,10 @@ public class RpcInvocationHandler implements InvocationHandler {
     }
 
     /**
-     * 基本类型的默认值：仅当方法返回<b>真实基本类型</b>且响应 data 为 null 时使用。
+     * 基本类型的默认值：仅当方法返回<b>真实基本类型</b>且响应data为null时使用。
      *
-     * <p>引用类型仍返回 null（保持"没有结果"可被感知），只有无法表达 null 的基本类型才兜底，
-     * 否则调用方在 `int x = proxy.count()` 处必然 NPE。</p>
+     * <p>引用类型仍返回 null（保持"没有结果"可被感知），只有无法表达null的基本类型才兜底，
+     * 否则调用方在`int x = proxy.count()`处必然NPE。</p>
      */
     private Object primitiveDefault(Class<?> returnType, Method method) {
         if (returnType == null || !returnType.isPrimitive() || returnType == void.class) {
@@ -322,8 +362,8 @@ public class RpcInvocationHandler implements InvocationHandler {
      * 异步调用也享有与同步一致的FailOver/熔断等集群容错语义。
      *
      * <p><b>上下文传播</b>：结果映射切到回调线程池执行，并<b>在发起线程的上下文快照里完成</b>这
-     * 个 future——于是调用方随后注册的 {@code thenApply/thenAccept} 都在该上下文下同步执行，
-     * 日志里的 traceId/spanId 不会因为是异步调用就丢掉。</p>
+     * 个future——于是调用方随后注册的 {@code thenApply/thenAccept} 都在该上下文下同步执行，
+     * 日志里的traceId/spanId不会因为是异步调用就丢掉。</p>
      */
     private CompletableFuture<Object> invokeAsync(RpcRequest request, ContextSnapshot snapshot) {
         FilterChain chain = FilterChainBuilder.build(consumerFilters, terminal());
@@ -372,7 +412,7 @@ public class RpcInvocationHandler implements InvocationHandler {
         return failed;
     }
 
-    /** 每次真正发起远程调用的超时预算（重试也会被 deadline 收敛，越到后面预算越小） */
+    /** 每次真正发起远程调用的超时预算（重试也会被deadline收敛，越到后面预算越小） */
     private long timeoutFor(RpcRequest request) {
         return RpcAttachments.budgetMillis(request, timeoutMillis, System.currentTimeMillis());
     }
@@ -383,7 +423,7 @@ public class RpcInvocationHandler implements InvocationHandler {
     }
 
     /**
-     * 把路由偏好写进请求：{@code RpcContext} 的 attachment（单次调用）优先于
+     * 把路由偏好写进请求：{@code RpcContext} 的attachment（单次调用）优先于
      * {@link ReferenceOptions}（{@code @RpcReference} 的静态声明）。
      */
     private void applyReference(RpcRequest request) {
